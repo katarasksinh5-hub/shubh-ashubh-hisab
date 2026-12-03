@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "શુભ પ્રસંગ હિસાબ / અશુભ પ્રસંગ",
+  "short_name": "પ્રસંગ હિસાબ",
+  "description": "પરિવારના શુભ અને અશુભ પ્રસંગોનો હિસાબ",
+  "lang": "gu",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f7f5",
+  "theme_color": "#173f35",
+  "icons": [
+    {"src":"/icons/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"/icons/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+    {"src":"/icons/icon-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+  ]
+}
