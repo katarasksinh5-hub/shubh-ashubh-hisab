@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="gu">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#173f35">
+<title>શુભ પ્રસંગ હિસાબ / અશુભ પ્રસંગ</title>
+<style>
+:root{--green:#176b52;--dark:#173f35;--bg:#f4f7f5;--card:#fff;--muted:#65736d;--red:#b54747;--line:#dce5df}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#17231e;font-family:system-ui,-apple-system,"Noto Sans Gujarati",sans-serif}
+header{background:var(--dark);color:white;padding:18px 16px;position:sticky;top:0;z-index:5;box-shadow:0 2px 8px #0002}
+header h1{font-size:19px;margin:0}header p{font-size:12px;margin:5px 0 0;color:#d4e6dd}
+main{max-width:760px;margin:auto;padding:15px 13px 90px}.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:15px;margin:12px 0;box-shadow:0 2px 8px #10251a08}
+h2{font-size:19px;margin:4px 0 12px}h3{font-size:16px;margin:4px 0 9px}.muted{color:var(--muted);font-size:13px}.small{font-size:12px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.tile{background:white;border:1px solid var(--line);border-radius:14px;padding:17px 12px;text-align:left;min-height:80px;font-weight:700;color:var(--dark)}
+button{font:inherit;cursor:pointer;border:0;border-radius:11px;padding:11px 14px;background:var(--green);color:white;font-weight:650}
+button.secondary{background:#e8f0ec;color:var(--dark)}button.danger{background:#faeaea;color:var(--red)}button.full{width:100%}
+input,select,textarea{width:100%;padding:12px;border:1px solid #cbd8d0;border-radius:10px;background:#fff;font:inherit;margin:5px 0 12px;color:#17231e}
+label{display:block;font-size:13px;font-weight:650;margin-top:7px}.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.between{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.stat{background:#f2f7f4;border-radius:12px;padding:12px}.stat b{display:block;font-size:20px;margin-top:4px}.positive{color:var(--green)}.negative{color:var(--red)}
+.tabs{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0}.tabs button{flex:1;min-width:100px}.hidden{display:none!important}
+.item{border:1px solid var(--line);border-radius:12px;padding:12px;margin:9px 0;background:white}.pill{font-size:11px;padding:4px 8px;border-radius:30px;background:#e9f2ed;color:var(--green)}
+hr{border:0;border-top:1px solid var(--line);margin:13px 0}.radio{display:flex;gap:8px;align-items:center;margin:9px 0}.radio input{width:auto;margin:0}.note{background:#fff8e8;border:1px solid #f1dfb7;border-radius:10px;padding:10px;font-size:12px;color:#735b28}
+nav{position:fixed;bottom:0;left:0;right:0;background:white;border-top:1px solid var(--line);padding:9px;display:flex;justify-content:center;gap:10px;z-index:6}nav button{flex:1;max-width:230px}
+@media(min-width:600px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media print{body{background:#fff!important;color:#000!important}header,nav,button,.no-print{display:none!important}main{max-width:none!important;padding:0!important}.card,.item{box-shadow:none!important;border:1px solid #bbb!important;break-inside:avoid}input,select,textarea{border:0!important;padding:2px!important}}
+</style>
+</head>
+<body>
+<header><h1>શુભ પ્રસંગ હિસાબ / અશુભ પ્રસંગ</h1><p id="subhead">તમારા પરિવારના પ્રસંગોનો અલગ-અલગ હિસાબ</p></header>
+<main id="app"></main>
+<nav><button class="secondary" onclick="home()">હોમ</button><button class="secondary" onclick="profile()">પ્રોફાઇલ</button></nav>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyBRc-fRZzSbtFI-GyEDehdUiwZdnD1VBoA",
+  authDomain: "shubh-ashubh-hisab.firebaseapp.com",
+  projectId: "shubh-ashubh-hisab",
+  storageBucket: "shubh-ashubh-hisab.firebasestorage.app",
+  messagingSenderId: "495525059199",
+  appId: "1:495525059199:web:97184ca36f123b6ce1bd4a"
+};
+
+const KEY='family_event_ledger_v1';
+let db=JSON.parse(localStorage.getItem(KEY)||'null')||{
+ profile:{name:'કેશવભાઈ',mobile:'1234567890'},
+ shubh:{next:1000,people:[],events:[]},
+ ashubh:{next:1,people:[],events:[]}
+};
+let section='shubh',screen='home',selectedPerson=null,selectedTransaction=null;
+['shubh','ashubh'].forEach(k=>{if(!Array.isArray(db[k].trash))db[k].trash=[];});
+let cloudUser=null, cloudReady=false, cloudSyncTimer=null, cloudUnsubscribe=null;
+let confirmationResult=null, recaptchaVerifier=null, cloudApplying=false;
+let auth=null, firestore=null;
+
+function initFirebase(){
+ try{
+  if(!firebase.apps.length)firebase.initializeApp(firebaseConfig);
+  auth=firebase.auth();firestore=firebase.firestore();
+  auth.onAuthStateChanged(async user=>{
+   cloudUser=user||null;cloudReady=false;
+   if(!user){if(screen!=='login')showLogin();return}
+   await connectUserCloud(user);
+  });
+ }catch(e){console.error(e);alert('Firebase શરૂ થઈ શક્યું નથી. ઇન્ટરનેટ અને Firebase Web App Config તપાસો.');showLogin();}
+}
+function save(){
+ localStorage.setItem(KEY,JSON.stringify(db));
+ if(cloudUser&&cloudReady&&!cloudApplying){
+  clearTimeout(cloudSyncTimer);
+  cloudSyncTimer=setTimeout(()=>syncLedgerToCloud(),700);
+ }
+}
+function userLedgerRef(){return firestore.collection('users').doc(cloudUser.uid);}
+async function syncLedgerToCloud(){
+ if(!cloudUser||!cloudReady||cloudApplying)return;
+ try{
+  await userLedgerRef().set({ledger:db,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+  const el=document.getElementById('syncStatus');if(el)el.textContent='☁️ ક્લાઉડમાં સેવ થયું';
+ }catch(e){console.error(e);const el=document.getElementById('syncStatus');if(el)el.textContent='⚠️ Sync નિષ્ફળ — ઇન્ટરનેટ/Firestore Rules તપાસો';}
+}
+async function connectUserCloud(user){
+ try{
+  const ref=firestore.collection('users').doc(user.uid);
+  const snap=await ref.get();
+  if(snap.exists&&snap.data().ledger){
+   cloudApplying=true;db=snap.data().ledger;
+   ['shubh','ashubh'].forEach(k=>{if(!Array.isArray(db[k].trash))db[k].trash=[];});
+   localStorage.setItem(KEY,JSON.stringify(db));cloudApplying=false;
+  }else{
+   // First login: preserve this device's local ledger as the initial cloud copy.
+   await ref.set({ledger:db,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+  }
+  cloudReady=true;
+  if(cloudUnsubscribe)cloudUnsubscribe();
+  cloudUnsubscribe=ref.onSnapshot(doc=>{
+   if(!doc.exists||!doc.data().ledger||!cloudReady)return;
+   const incoming=doc.data().ledger;
+   const incomingStamp=doc.data().updatedAt?.toMillis?.()||0;
+   if(incomingStamp&&incomingStamp>lastCloudStamp){
+    lastCloudStamp=incomingStamp;cloudApplying=true;db=incoming;
+    ['shubh','ashubh'].forEach(k=>{if(!Array.isArray(db[k].trash))db[k].trash=[];});
+    localStorage.setItem(KEY,JSON.stringify(db));cloudApplying=false;
+    if(!['entry','editPerson','editTransaction','privacy'].includes(screen))render();
+   }
+  },e=>{console.error(e);const el=document.getElementById('syncStatus');if(el)el.textContent='⚠️ Cloud Sync error';});
+  lastCloudStamp=snap.data()?.updatedAt?.toMillis?.()||Date.now();
+  screen='home';render();
+ }catch(e){cloudReady=false;console.error(e);alert('Cloud સાથે જોડાણ થયું નથી. Firestore Rules અને ઇન્ટરનેટ તપાસો.');showLogin();}
+}
+let lastCloudStamp=0;
+function showLogin(){
+ screen='login';const a=document.getElementById('app');
+ a.innerHTML=`<div class="card"><h2>📱 મોબાઇલ OTP Login</h2><p class="muted">એક જ નંબરથી લોગિન કરીને તમારા પરિવારનો હિસાબ બીજા ફોનમાં પણ મેળવો.</p><label>મોબાઇલ નંબર</label><div class="row"><span>+91</span><input id="loginPhone" type="tel" inputmode="numeric" maxlength="10" placeholder="10 અંકનો મોબાઇલ નંબર"></div><div id="recaptcha-container"></div><button class="full" id="sendOtpBtn" onclick="sendLoginOtp()">OTP મોકલો</button><div id="otpArea" class="hidden"><label>SMSમાં આવેલ OTP</label><input id="loginOtp" type="tel" inputmode="numeric" maxlength="6" placeholder="6 અંકનો OTP"><button class="full" onclick="verifyLoginOtp()">OTP ચકાસો અને Login કરો</button></div><p id="loginMsg" class="small">OTP મેળવવા ઇન્ટરનેટ ચાલુ રાખો.</p></div>`;
+ try{if(recaptchaVerifier){recaptchaVerifier.clear();recaptchaVerifier=null;}recaptchaVerifier=new firebase.auth.RecaptchaVerifier('recaptcha-container',{size:'normal'});recaptchaVerifier.render();}catch(e){console.error(e);}
+}
+async function sendLoginOtp(){
+ const raw=document.getElementById('loginPhone').value.replace(/\D/g,'');
+ if(!/^\d{10}$/.test(raw)){alert('10 અંકનો મોબાઇલ નંબર લખો.');return}
+ const msg=document.getElementById('loginMsg');msg.textContent='OTP મોકલાઈ રહ્યો છે…';
+ try{if(!recaptchaVerifier){recaptchaVerifier=new firebase.auth.RecaptchaVerifier('recaptcha-container',{size:'normal'});await recaptchaVerifier.render();}
+  confirmationResult=await auth.signInWithPhoneNumber('+91'+raw,recaptchaVerifier);
+  document.getElementById('otpArea').classList.remove('hidden');msg.textContent='OTP મોકલાયો છે. SMSમાં આવેલ કોડ દાખલ કરો.';
+ }catch(e){console.error(e);msg.textContent='OTP મોકલી શકાયો નથી: '+(e.message||e.code);try{if(recaptchaVerifier){recaptchaVerifier.clear();recaptchaVerifier=null;}}catch(_){} }
+}
+async function verifyLoginOtp(){
+ const code=document.getElementById('loginOtp').value.trim();if(!/^\d{6}$/.test(code)){alert('6 અંકનો OTP દાખલ કરો.');return}
+ try{await confirmationResult.confirm(code);}catch(e){console.error(e);alert('OTP ખોટો છે અથવા સમય પૂરો થયો છે. ફરી પ્રયાસ કરો.');}
+}
+async function logoutCloud(){if(!confirm('આ ફોનમાંથી Logout કરવું છે? ક્લાઉડમાં સેવ થયેલો ડેટા સુરક્ષિત રહેશે.'))return;await auth.signOut();}
+
+function money(n){return '₹'+Number(n||0).toLocaleString('en-IN')}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function data(){return db[section]}
+function serial(n){return section==='shubh'?String(n):String(n).padStart(3,'0')}
+function personBalance(p){return p.transactions.reduce((s,t)=>s+(t.direction==='paid'?t.amount:-t.amount),0)}
+function totals(){let received=0,paid=0;data().people.forEach(p=>p.transactions.forEach(t=>{if(t.direction==='received')received+=t.amount;else paid+=t.amount}));return {received,paid,balance:paid-received}}
+
+function backupRestore(){
+ screen='backup';
+ const a=document.getElementById('app');
+ a.innerHTML=`<div class="card"><h2>ડેટા બેકઅપ અને રીસ્ટોર</h2>
+ <p class="muted">શુભ અને અશુભ પ્રસંગનો બેકઅપ અલગ-અલગ ફાઇલમાં રહેશે. રીસ્ટોર કરવાથી માત્ર પસંદ કરેલા વિભાગનો ડેટા બદલાશે.</p>
+ <div class="item"><h3>🌼 શુભ પ્રસંગ</h3><p class="small">વ્યક્તિઓ, સીરીયલ નંબર, વ્યવહારો અને આવનારા પ્રસંગોનો બેકઅપ.</p><button class="full" onclick="downloadBackup('shubh')">શુભ પ્રસંગનો બેકઅપ ડાઉનલોડ કરો</button><label>શુભ પ્રસંગનો બેકઅપ રીસ્ટોર કરો</label><input id="restoreShubh" type="file" accept=".json,application/json" onchange="restoreBackup(event,'shubh')"></div>
+ <div class="item"><h3>🕯️ અશુભ પ્રસંગ</h3><p class="small">વ્યક્તિઓ, સીરીયલ નંબર, વ્યવહારો અને આવનારા પ્રસંગોનો બેકઅપ.</p><button class="full" onclick="downloadBackup('ashubh')">અશુભ પ્રસંગનો બેકઅપ ડાઉનલોડ કરો</button><label>અશુભ પ્રસંગનો બેકઅપ રીસ્ટોર કરો</label><input id="restoreAshubh" type="file" accept=".json,application/json" onchange="restoreBackup(event,'ashubh')"></div>
+ <div class="note">ધ્યાન આપો: રીસ્ટોર કરતાં પસંદ કરેલા વિભાગનો હાલનો ડેટા બેકઅપના ડેટાથી બદલાઈ જશે. પહેલા હાલનો ડેટા ડાઉનલોડ કરી રાખો. બીજી વિભાગની માહિતી બદલાશે નહીં.</div>
+ </div>`;
+}
+function downloadBackup(which){
+ const payload={app:'family_event_ledger',version:1,section:which,exportedAt:new Date().toISOString(),data:db[which]};
+ const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
+ const url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download=(which==='shubh'?'shubh':'ashubh')+'_backup_'+new Date().toISOString().slice(0,10)+'.json';
+ document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+}
+function restoreBackup(event,which){
+ const file=event.target.files?.[0];if(!file)return;
+ const reader=new FileReader();
+ reader.onload=()=>{
+  try{
+   const obj=JSON.parse(reader.result);
+   if(obj.app!=='family_event_ledger'||obj.section!==which||!obj.data||!Array.isArray(obj.data.people)||!Array.isArray(obj.data.events)||!Number.isInteger(obj.data.next)){
+    alert('આ ફાઇલ આ વિભાગનો માન્ય બેકઅપ નથી. યોગ્ય બેકઅપ ફાઇલ પસંદ કરો.');event.target.value='';return;
+   }
+   if(!confirm((which==='shubh'?'શુભ':'અશુભ')+' પ્રસંગનો હાલનો ડેટા આ બેકઅપથી બદલાશે. આગળ વધવું છે?')){event.target.value='';return}
+   db[which]=obj.data;save();alert('બેકઅપ સફળતાપૂર્વક રીસ્ટોર થયો.');dashboard(which);
+  }catch(e){alert('ફાઇલ વાંચી શકાઈ નથી. યોગ્ય JSON બેકઅપ પસંદ કરો.');}
+  event.target.value='';
+ };
+ reader.readAsText(file);
+}
+
+
+function openPdfCenter(){screen='pdfCenter';render()}
+function renderPdfCenter(a){
+ const people=data().people;
+ a.innerHTML=`<div class="card">
+ <div class="between"><h2>📄 PDF હિસાબ</h2><button class="secondary" onclick="dashboard(section)">પાછા</button></div>
+ <p class="muted">નીચે વ્યક્તિનું નામ પસંદ કરીને તેની અલગ PDF ડાઉનલોડ કરો, અથવા સમગ્ર વિભાગનો હિસાબ એક જ PDFમાં મેળવો.</p>
+ <button class="full" onclick="downloadAllSectionPdf()">📚 તમામ વ્યક્તિઓ અને તમામ વ્યવહારોની PDF ડાઉનલોડ કરો</button>
+ <hr><h3>વ્યક્તિ પ્રમાણે PDF</h3>
+ ${people.map(p=>`<div class="item"><div class="between"><b>${esc(p.name)}</b><span class="pill">${esc(p.serial)}</span></div><p class="small">${esc(p.village||'')} · ${p.transactions.length} વ્યવહાર</p><button class="secondary full" onclick="downloadPersonPdf('${esc(p.serial)}')">📄 ${esc(p.name)}ની PDF ડાઉનલોડ કરો</button></div>`).join('')||'<p class="muted">હજુ કોઈ વ્યક્તિનું ખાતું નથી.</p>'}
+ </div>`;
+}
+function pdfTransactionRows(p){
+ return p.transactions.slice().sort((x,y)=>(x.date||'').localeCompare(y.date||'')||(x.time||'').localeCompare(y.time||'')).map(t=>
+ `<tr><td>${esc(t.date||'—')} ${esc(t.time||'')}</td><td>${esc(t.event||'')}</td><td>${esc(t.whose||'—')}</td><td>${t.direction==='paid'?'આપેલ':'મળેલ'}</td><td>₹${Number(t.amount||0).toLocaleString('en-IN')}</td></tr>`
+ ).join('');
+}
+function pdfPersonHtml(p){
+ const received=p.transactions.filter(t=>t.direction==='received').reduce((a,t)=>a+Number(t.amount||0),0);
+ const paid=p.transactions.filter(t=>t.direction==='paid').reduce((a,t)=>a+Number(t.amount||0),0);
+ const b=paid-received;
+ return `<section class="pdf-person"><h2>${esc(p.name)} (${esc(p.serial)})</h2>
+ <p>ગામ: ${esc(p.village||'—')} | સરનામું: ${esc(p.address||'—')} | મોબાઇલ: ${esc(p.mobile||'—')} | સંબંધ: ${esc(p.relation||'—')}</p>
+ <p>કુલ મળેલ: ₹${received.toLocaleString('en-IN')} | કુલ આપેલ: ₹${paid.toLocaleString('en-IN')} | બેલેન્સ: ₹${Math.abs(b).toLocaleString('en-IN')} ${b>0?'ચઢાવો':b<0?'ઉતારો':'સરભર'}</p>
+ <table><thead><tr><th>તારીખ / સમય</th><th>પ્રસંગ</th><th>કોનો પ્રસંગ</th><th>દિશા</th><th>રકમ</th></tr></thead><tbody>${pdfTransactionRows(p)||'<tr><td colspan="5">વ્યવહાર નથી</td></tr>'}</tbody></table></section>`;
+}
+
+let pdfLibraryPromise=null;
+function loadPdfLibrary(){
+ if(typeof window.html2pdf==='function')return Promise.resolve();
+ if(pdfLibraryPromise)return pdfLibraryPromise;
+ pdfLibraryPromise=new Promise((resolve,reject)=>{
+  const urls=[
+   'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js',
+   'https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js'
+  ];
+  let n=0;
+  const next=()=>{
+   if(n>=urls.length){reject(new Error('PDF library unavailable'));return}
+   const script=document.createElement('script');script.src=urls[n++];script.onload=()=>typeof window.html2pdf==='function'?resolve():next();script.onerror=next;document.head.appendChild(script);
+  };
+  next();
+ });
+ return pdfLibraryPromise;
+}
+async function downloadPdfHtml(title,body,filename){
+ const btn=document.activeElement;
+ if(btn){btn.disabled=true;btn.dataset.oldText=btn.innerText;btn.innerText='PDF તૈયાર થઈ રહી છે…'}
+ try{
+  await loadPdfLibrary();
+  const holder=document.createElement('div');
+  holder.style.cssText='position:fixed;left:-10000px;top:0;width:780px;background:#fff;color:#111;padding:24px;font-family:Arial,sans-serif;z-index:-1';
+  holder.innerHTML=`<div style="font-family:Arial,sans-serif;color:#111"><h1 style="text-align:center;font-size:24px">${esc(title)}</h1><p>રિપોર્ટ સમય: ${new Date().toLocaleString('gu-IN')}</p>${body}</div>`;
+  document.body.appendChild(holder);
+  const opt={margin:10,filename,image:{type:'jpeg',quality:0.98},html2canvas:{scale:2,useCORS:true,backgroundColor:'#ffffff'},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'}};
+  await window.html2pdf().set(opt).from(holder).save();
+  holder.remove();
+ }catch(err){
+  alert('PDF ડાઉનલોડ થઈ નથી. Spck Previewમાં ઇન્ટરનેટ/ડાઉનલોડ પરવાનગી અથવા PDF લાઇબ્રેરી બ્લોક થઈ શકે છે. APKમાં native PDF download ઉમેરશું.');
+ }finally{
+  if(btn){btn.disabled=false;btn.innerText=btn.dataset.oldText||btn.innerText}
+ }
+}
+
+function downloadPersonPdf(serialNo){
+ const p=data().people.find(x=>x.serial===serialNo);if(!p)return;
+ downloadPdfHtml('વ્યક્તિગત હિસાબ',pdfPersonHtml(p),`${p.serial}_${p.name}_hisab.pdf`);
+}
+function downloadAllSectionPdf(){
+ const title=section==='shubh'?'શુભ પ્રસંગનો સંપૂર્ણ હિસાબ':'અશુભ પ્રસંગનો સંપૂર્ણ હિસાબ';
+ const body=data().people.map(pdfPersonHtml).join('')||'<p>હજુ કોઈ વ્યક્તિનું ખાતું નથી.</p>';
+ downloadPdfHtml(title,body,`${section}_complete_hisab.pdf`);
+}
+
+function home(){screen='home';render()}
+function dashboard(s){section=s;screen='dashboard';render()}
+function profile(){screen='profile';render()}
+function render(){
+ const a=document.getElementById('app');
+ if(screen==='login'){showLogin();return}
+ if(screen==='home'){a.innerHTML=`<div class="card"><h2>નમસ્કાર, ${esc(db.profile.name)}</h2><p class="muted">કયો હિસાબ ખોલવો છે?</p><div class="grid"><button class="tile" onclick="dashboard('shubh')">🌼 શુભ પ્રસંગ<br><span class="small">લગ્ન, વાસ્તુ પૂજન વગેરે</span></button><button class="tile" onclick="dashboard('ashubh')">🕯️ અશુભ પ્રસંગ<br><span class="small">બેસણું, બારમું વગેરે</span></button></div></div><div class="card"><h3>મુખ્ય ખાતાધારક</h3><b>${esc(db.profile.name)}</b><p class="muted">${esc(db.profile.mobile)}</p><button class="secondary" onclick="profile()">પ્રોફાઇલ જુઓ / સુધારો</button></div><div class="note">શુભ અને અશુભ પ્રસંગના વ્યક્તિગત ખાતાં, વ્યવહારો, કુલ રકમો અને સીરીયલ નંબર અલગ રાખવામાં આવે છે. Login થયેલા તમામ ફોનમાં ડેટા Cloud Firestore દ્વારા Sync થાય છે.</div>`}
+ if(screen==='dashboard'){let t=totals();a.innerHTML=`<div class="between"><h2>${section==='shubh'?'🌼 શુભ પ્રસંગ':'🕯️ અશુભ પ્રસંગ'}</h2><button class="secondary" onclick="home()">પાછા</button></div><p id="syncStatus" class="small">☁️ ક્લાઉડ સાથે જોડાયેલ</p><div class="grid"><div class="stat" role="button" tabindex="0" onclick="openBalanceList('chadhavo')" style="cursor:pointer">કુલ ચઢાવો · યાદી જોવા ક્લિક કરો<b class="positive">${money(Math.max(0,t.balance))}</b></div><div class="stat" role="button" tabindex="0" onclick="openBalanceList('utaar')" style="cursor:pointer">કુલ ઉતારો · યાદી જોવા ક્લિક કરો<b class="negative">${money(Math.max(0,-t.balance))}</b></div><div class="stat">કુલ મળેલ<b>${money(t.received)}</b></div><div class="stat">કુલ આપેલ<b>${money(t.paid)}</b></div></div><div class="grid"><button class="tile" onclick="entry()">＋ નવી એન્ટ્રી</button><button class="tile" onclick="allAccounts()">👤 વ્યક્તિનું ખાતું</button><button class="tile" onclick="upcoming()">📅 આવનારા પ્રસંગો</button><button class="tile" onclick="searchPeople()">🔎 નામથી શોધો</button><button class="tile" onclick="allAccounts()">📒 તમામ હિસાબ</button><button class="tile" onclick="backupRestore()">💾 બેકઅપ / રીસ્ટોર</button><button class="tile" onclick="openTrash()">🗑️ Recently Deleted</button><button class="tile" onclick="openPdfCenter()">📄 PDF હિસાબ</button></div><p class="small">આ ડેશબોર્ડના આંકડા માત્ર ${section==='shubh'?'શુભ':'અશુભ'} પ્રસંગના છે.</p>`}
+ if(screen==='profile'){a.innerHTML=`<div class="card"><h2>મુખ્ય ખાતાધારકની પ્રોફાઇલ</h2><label>નામ</label><input id="pname" value="${esc(db.profile.name)}"><label>મોબાઇલ નંબર</label><input id="pmobile" value="${esc(db.profile.mobile)}" inputmode="numeric"><button onclick="saveProfile()">સેવ કરો</button><button class="secondary full" style="margin-top:8px" onclick="logoutCloud()">Logout</button><p class="small">લોગિન થયેલા આ મોબાઇલ નંબરના તમામ ઉપકરણોનો હિસાબ ક્લાઉડમાં Sync થાય છે.</p></div>`}
+ if(screen==='entry')renderEntry(a);
+ if(screen==='search')renderSearch(a);
+ if(screen==='all')renderAll(a);
+ if(screen==='balanceList')renderBalanceList(a);
+ if(screen==='person')renderPerson(a);
+ if(screen==='privacy')renderPrivacy(a);
+ if(screen==='editPerson')renderEditPerson(a);
+ if(screen==='editTransaction')renderEditTransaction(a);
+ if(screen==='upcoming')renderUpcoming(a);
+ if(screen==='trash')renderTrash(a);
+ if(screen==='pdfCenter')renderPdfCenter(a);
+}
+function saveProfile(){db.profile.name=document.getElementById('pname').value.trim()||db.profile.name;db.profile.mobile=document.getElementById('pmobile').value.trim();save();home()}
+function eventOptions(){return section==='shubh'?['લગ્ન','વાસ્તુ પૂજન','મામેરા નોરતાં','અન્ય']:['બેસણું','મરણ પ્રસંગ','બારમું','વરસી','અન્ય']}
+function entry(){screen='entry';render()}
+function renderEntry(a){a.innerHTML=`<div class="card"><h2>નવી એન્ટ્રી — ${section==='shubh'?'શુભ':'અશુભ'} પ્રસંગ</h2><label>વ્યક્તિનું નામ</label><input id="name" placeholder="પૂરું નામ"><label>ગામ</label><input id="village"><label>સરનામું</label><input id="address"><label>મોબાઇલ</label><input id="mobile" inputmode="numeric"><label>સંબંધ</label><select id="relation" onchange="toggleRelationOther()"><option>માસી</option><option>મામા</option><option>મામી</option><option>ફુવા</option><option>ફોઈ</option><option>કાકા</option><option>કાકી</option><option>દોસ્ત</option><option>અન્ય</option></select><label id="relationOtherLabel" class="hidden">તમારો સંબંધ લખો</label><input id="relationOther" class="hidden" placeholder="ઉદાહરણ: પાડોશી, ભાણેજ, સાળો"><label>પ્રસંગનો પ્રકાર</label><select id="etype" onchange="toggleOther()">${eventOptions().map(x=>`<option>${x}</option>`).join('')}</select><label id="otherLabel" class="hidden">તમારો પ્રસંગ લખો</label><input id="other" class="hidden" placeholder="તમારી મરજી મુજબ પ્રસંગનું નામ લખો"><label>કોનો પ્રસંગ છે?</label><input id="whose" placeholder="વ્યક્તિનું નામ / કોનો પ્રસંગ"><label>પ્રસંગની તારીખ</label><input id="edate" type="date"><label>વ્યવહારનો સમય</label><input id="etime" type="time"><hr><label>વ્યવહારની દિશા</label><div class="radio"><input type="radio" name="direction" value="received" checked onchange="togglePaid()"> આપણા પરિવારે રકમ મેળવી</div><div class="radio"><input type="radio" name="direction" value="paid" onchange="togglePaid()"> આપણા પરિવારે રકમ આપી</div><div id="paidto" class="hidden"><label>કોના નામે ચાંદલો?</label><input id="paidname" placeholder="નામ લખો"></div><label>રકમ (₹)</label><input id="amount" type="number" min="1" placeholder="રકમ"><button class="full" onclick="saveEntry()">એન્ટ્રી સેવ કરો</button><p class="small">વ્યક્તિ પહેલેથી હોય તો એ જ વ્યક્તિના ખાતામાં વ્યવહાર ઉમેરાશે.</p></div>`}
+function toggleRelationOther(){let show=document.getElementById('relation').value==='અન્ય';document.getElementById('relationOther').classList.toggle('hidden',!show);document.getElementById('relationOtherLabel').classList.toggle('hidden',!show)}
+function toggleOther(){let show=document.getElementById('etype').value==='અન્ય';document.getElementById('other').classList.toggle('hidden',!show);document.getElementById('otherLabel').classList.toggle('hidden',!show)}
+function togglePaid(){document.getElementById('paidto').classList.toggle('hidden',document.querySelector('input[name=direction]:checked').value!=='paid')}
+function saveEntry(){let name=document.getElementById('name').value.trim(),amount=Number(document.getElementById('amount').value);if(!name||!amount||amount<=0){alert('વ્યક્તિનું નામ અને યોગ્ય રકમ દાખલ કરો.');return}if(document.getElementById('relation').value==='અન્ય'&&!document.getElementById('relationOther').value.trim()){alert('કૃપા કરીને તમારો સંબંધ લખો.');return}if(document.getElementById('etype').value==='અન્ય'&&!document.getElementById('other').value.trim()){alert('કૃપા કરીને પ્રસંગનું નામ લખો.');return}let p=data().people.find(x=>x.name.toLowerCase()===name.toLowerCase());if(!p){let n=data().next++;p={serial:serial(n),name,village:document.getElementById('village').value,address:document.getElementById('address').value,mobile:document.getElementById('mobile').value,relation:document.getElementById('relation').value==='અન્ય'?(document.getElementById('relationOther').value.trim()||'અન્ય'):document.getElementById('relation').value,transactions:[]};data().people.push(p)}let type=document.getElementById('etype').value;if(type==='અન્ય')type=document.getElementById('other').value.trim()||'અન્ય';p.transactions.push({event:type,whose:document.getElementById('whose').value,date:document.getElementById('edate').value,time:document.getElementById('etime').value,direction:document.querySelector('input[name=direction]:checked').value,paidname:document.getElementById('paidname')?.value||'',amount});p.transactions.sort((x,y)=>(x.date||'').localeCompare(y.date||''));save();selectedPerson=p.serial;screen='person';render()}
+function searchPeople(){screen='search';render()}
+function renderSearch(a){a.innerHTML=`<div class="card"><h2>નામથી શોધો — ${section==='shubh'?'શુભ':'અશુભ'} પ્રસંગ</h2><label>નામ અથવા સીરીયલ નંબર</label><input id="q" placeholder="શોધો..." oninput="searchResults()"><div id="results"></div></div>`;searchResults()}
+function searchResults(){let q=(document.getElementById('q')?.value||'').toLowerCase(),r=data().people.filter(p=>p.name.toLowerCase().includes(q)||p.serial.includes(q));document.getElementById('results').innerHTML=r.map(p=>`<div class="item"><b>${esc(p.name)}</b><div class="small">સીરીયલ: ${p.serial} · ${esc(p.village)}</div><div>${money(personBalance(p))} <span class="pill">${personBalance(p)>0?'ચઢાવો':personBalance(p)<0?'ઉતારો':'સરભર'}</span></div><button class="secondary" onclick="openPerson('${p.serial}')">ખાતું ખોલો</button></div>`).join('')||'<p class="muted">કોઈ વ્યક્તિ મળી નથી.</p>'}
+function openBalanceList(kind){screen='balanceList';balanceListKind=kind;render()}
+let balanceListKind='chadhavo';
+function renderBalanceList(a){
+ const isChadhavo=balanceListKind==='chadhavo';
+ const people=data().people.map(p=>({p,b:personBalance(p)})).filter(x=>isChadhavo?x.b>0:x.b<0).sort((x,y)=>Math.abs(y.b)-Math.abs(x.b));
+ const total=people.reduce((sum,x)=>sum+Math.abs(x.b),0);
+ a.innerHTML=`<div class="card"><div class="between"><h2>${isChadhavo?'ચઢાવો કરવાની યાદી':'ઉતાર બાકી રહેવાની યાદી'}</h2><button class="secondary" onclick="dashboard(section)">પાછા</button></div><p class="muted">${section==='shubh'?'શુભ':'અશુભ'} પ્રસંગના હિસાબ בלבד</p><div class="stat">${isChadhavo?'કુલ ચઢાવો':'કુલ ઉતારો'}<b class="${isChadhavo?'positive':'negative'}">${money(total)}</b><span class="small">${people.length} વ્યક્તિ</span></div>${people.map(x=>`<div class="item" role="button" tabindex="0" onclick="openPerson('${x.p.serial}')" style="cursor:pointer"><div class="between"><b>${esc(x.p.name)}</b><span class="pill">${esc(x.p.serial)}</span></div><b class="${isChadhavo?'positive':'negative'}">${money(Math.abs(x.b))} ${isChadhavo?'ચઢાવો':'ઉતારો'}</b><p class="small">ખાતું જોવા અહીં ક્લિક કરો</p></div>`).join('')||'<p class="muted">હાલમાં આ યાદીમાં કોઈ બાકી હિસાબ નથી.</p>'}</div>`;
+}
+function allAccounts(){screen='all';render()}
+function renderAll(a){a.innerHTML=`<div class="card"><h2>તમામ હિસાબ — ${section==='shubh'?'શુભ':'અશુભ'} પ્રસંગ</h2><label>નામ અથવા સીરીયલ નંબર</label><input id="allq" oninput="filterAll()" placeholder="શોધો"><label>પ્રસંગ પ્રમાણે</label><select id="filterevent" onchange="toggleFilterOther()"><option>બધા પ્રસંગો</option>${eventOptions().map(x=>`<option>${x}</option>`).join('')}</select><input id="filterOtherEvent" class="hidden" oninput="filterAll()" placeholder="કયો અન્ય પ્રસંગ શોધવો છે તે લખો"><label>હાલની સ્થિતિ</label><select id="filterstatus" onchange="filterAll()"><option>બધા</option><option>ચઢાવો</option><option>ઉતારો</option><option>સરભર</option></select><div id="allresults"></div></div>`;filterAll()}
+function toggleFilterOther(){let show=document.getElementById('filterevent').value==='અન્ય';document.getElementById('filterOtherEvent').classList.toggle('hidden',!show);filterAll()}
+function filterAll(){let q=(document.getElementById('allq')?.value||'').toLowerCase(),ev=document.getElementById('filterevent')?.value||'બધા પ્રસંગો',custom=(document.getElementById('filterOtherEvent')?.value||'').trim().toLowerCase(),st=document.getElementById('filterstatus')?.value||'બધા';let ps=data().people.filter(p=>{let b=personBalance(p),s=b>0?'ચઢાવો':b<0?'ઉતારો':'સરભર';let eventMatch=ev==='બધા પ્રસંગો'||(ev==='અન્ય'?p.transactions.some(t=>!eventOptions().slice(0,-1).includes(t.event)&&(custom===''||t.event.toLowerCase().includes(custom))):p.transactions.some(t=>t.event===ev));return(p.name.toLowerCase().includes(q)||p.serial.includes(q))&&eventMatch&&(st==='બધા'||s===st)});document.getElementById('allresults').innerHTML=`<p class="small">${ps.length} વ્યક્તિ</p>`+ps.map(p=>`<div class="item"><div class="between"><b>${esc(p.name)}</b><span class="pill">${p.serial}</span></div><p class="small">${esc(p.village)} · ${p.transactions.length} વ્યવહાર</p><b>${money(Math.abs(personBalance(p)))} ${personBalance(p)>0?'ચઢાવો':personBalance(p)<0?'ઉતારો':'સરભર'}</b><p><button class="secondary" onclick="openPerson('${p.serial}')">સંપૂર્ણ ખાતું જુઓ</button></p></div>`).join('')}
+function openPerson(s){selectedPerson=s;screen='person';render()}
+
+function editPerson(){privacyAction='person';screen='privacy';render()}
+function requestDeletePerson(){privacyAction='deletePerson';screen='privacy';render()}
+function renderPrivacy(a){
+ const hasCode=!!db.privacyCode;
+ a.innerHTML=`<div class="card"><h2>🔐 પ્રાઇવસી કોડ</h2>
+ <p>${hasCode?'વ્યક્તિની વિગતો અપડેટ કરવા અથવા વ્યક્તિનું ખાતું ડિલીટ કરવા માટે તમારો પ્રાઇવસી કોડ દાખલ કરો.':'વ્યક્તિની વિગતો અપડેટ અથવા ડિલીટ કરતાં પહેલાં સુરક્ષા માટે તમારો પોતાનો 6 અંકનો પ્રાઇવસી કોડ બનાવો.'}</p>
+ <label>${hasCode?'પ્રાઇવસી કોડ દાખલ કરો':'નવો 6 અંકનો પ્રાઇવસી કોડ બનાવો'}</label>
+ <input id="privacyInput" type="password" inputmode="numeric" maxlength="6" placeholder="6 અંકનો કોડ">
+ ${hasCode?'':`<label>પ્રાઇવસી કોડ ફરી લખો</label><input id="privacyConfirm" type="password" inputmode="numeric" maxlength="6" placeholder="ફરી 6 અંકનો કોડ લખો">`}
+ <div class="note">આ HTML ડેમોમાં કોડ આ જ ઉપકરણના લોકલ સ્ટોરેજમાં રાખવામાં આવશે. એપનો ડેટા સાફ કરશો અથવા બીજો ફોન વાપરશો તો કોડ ફરી સેટ કરવો પડી શકે. આ હજી બેંક-સ્તરની સુરક્ષા નથી.</div>
+ <button class="full" onclick="verifyPrivacyCode()">${hasCode?'કોડ ચકાસો':'પ્રાઇવસી કોડ સેવ કરો'}</button>
+ <button class="secondary full" onclick="openPerson('${selectedPerson}')">રદ કરો</button></div>`;
+}
+function verifyPrivacyCode(){
+ const code=document.getElementById('privacyInput').value.trim();
+ if(!/^\d{6}$/.test(code)){alert('કૃપા કરીને 6 અંકનો કોડ દાખલ કરો.');return}
+ if(!db.privacyCode){
+  const confirmCode=document.getElementById('privacyConfirm').value.trim();
+  if(code!==confirmCode){alert('બંને કોડ સરખા નથી.');return}
+  db.privacyCode=code;save();
+ }else if(code!==db.privacyCode){alert('ખોટો પ્રાઇવસી કોડ. ફરી પ્રયાસ કરો.');return}
+ if(privacyAction==='deletePerson'){
+  deletePersonAfterCode();
+  return;
+ }
+ screen=privacyAction==='person'?'editPerson':'editTransaction';render();
+}
+function renderEditPerson(a){
+ let p=data().people.find(x=>x.serial===selectedPerson);if(!p){a.innerHTML='<p>વ્યક્તિ મળી નથી.</p>';return}
+ a.innerHTML=`<div class="card"><h2>વ્યક્તિની વિગતો સુધારો</h2>
+ <label>સીરીયલ નંબર</label><input value="${esc(p.serial)}" disabled>
+ <label>પૂરું નામ</label><input id="epname" value="${esc(p.name)}">
+ <label>ગામ</label><input id="epvillage" value="${esc(p.village)}">
+ <label>સરનામું</label><input id="epaddress" value="${esc(p.address)}">
+ <label>મોબાઇલ</label><input id="epmobile" value="${esc(p.mobile)}" inputmode="numeric">
+ <label>સંબંધ</label><input id="eprelation" value="${esc(p.relation)}">
+ <button class="full" onclick="savePersonEdit()">ફેરફાર સેવ કરો</button>
+ <button class="secondary full" onclick="openPerson('${p.serial}')">રદ કરો</button>
+ <p class="small">સીરીયલ નંબર બદલાશે નહીં. આ ફેરફાર માત્ર ${section==='shubh'?'શુભ':'અશુભ'} પ્રસંગના ખાતામાં લાગુ થશે.</p></div>`;
+}
+function savePersonEdit(){
+ let p=data().people.find(x=>x.serial===selectedPerson);if(!p)return;
+ let name=document.getElementById('epname').value.trim();if(!name){alert('વ્યક્તિનું નામ ખાલી ન રાખો.');return}
+ p.name=name;p.village=document.getElementById('epvillage').value.trim();p.address=document.getElementById('epaddress').value.trim();p.mobile=document.getElementById('epmobile').value.trim();p.relation=document.getElementById('eprelation').value.trim();save();openPerson(p.serial);
+}
+function deletePersonAfterCode(){
+ const p=data().people.find(x=>x.serial===selectedPerson);
+ if(!p){alert('વ્યક્તિ મળી નથી.');return}
+ const ok=confirm(p.name+' ('+p.serial+')નું ખાતું અને તેના વ્યવહારો Recently Deletedમાં મોકલવા છે? ત્યાંથી 30 દિવસમાં પાછું મેળવી શકશો.');
+ if(!ok){openPerson(p.serial);return}
+ if(!Array.isArray(data().trash))data().trash=[];
+ const linkedEvents=data().events.filter(x=>x.serial===p.serial);
+ data().trash.push({person:p,events:linkedEvents,deletedAt:new Date().toISOString()});
+ data().people=data().people.filter(x=>x.serial!==p.serial);
+ data().events=data().events.filter(x=>x.serial!==p.serial);
+ save();
+ selectedPerson=null;
+ alert('ખાતું Recently Deletedમાં ખસેડાયું. 30 દિવસની અંદર Restore કરી શકશો.');
+ allAccounts();
+}
+function openTrash(){screen='trash';render()}
+function renderTrash(a){
+ const items=Array.isArray(data().trash)?data().trash:[];
+ a.innerHTML=`<div class="card"><div class="between"><h2>🗑️ Recently Deleted</h2><button class="secondary" onclick="dashboard(section)">પાછા</button></div>
+ <p class="muted">અહીંથી ડિલીટ કરેલા ખાતાં 30 દિવસની અંદર પાછાં મેળવી શકો છો. પછી કાયમી ડિલીટ કરો.</p>
+ ${items.map((x,i)=>{const p=x.person||{};const d=new Date(x.deletedAt||Date.now());const days=Math.max(0,30-Math.floor((Date.now()-d.getTime())/86400000));return `<div class="item"><b>${esc(p.name||'નામ નથી')} (${esc(p.serial||'')})</b><p class="small">વ્યવહારો: ${(p.transactions||[]).length} · જોડાયેલા પ્રસંગો: ${(x.events||[]).length}</p><p class="small">ડિલીટ તારીખ: ${d.toLocaleString('gu-IN')} · બાકી ${days} દિવસ</p><button class="full" onclick="restoreTrash(${i})">↩️ ખાતું Restore કરો</button><button class="danger full" style="margin-top:7px" onclick="permanentlyDeleteTrash(${i})">કાયમી ડિલીટ કરો</button></div>`}).join('')||'<p class="muted">Recently Deleted ખાલી છે.</p>'}
+ </div>`;
+}
+function restoreTrash(i){
+ const x=data().trash[i];if(!x)return;
+ const p=x.person;
+ if(data().people.some(y=>y.serial===p.serial)){alert('આ સીરીયલ નંબરનું ખાતું પહેલેથી હાજર છે.');return}
+ if(!confirm(p.name+'નું ખાતું અને તેના વ્યવહારો પાછાં લાવવા છે?'))return;
+ data().people.push(p);
+ data().events.push(...(x.events||[]));
+ data().trash.splice(i,1);
+ save();alert('ખાતું સફળતાપૂર્વક Restore થયું.');openPerson(p.serial);
+}
+function permanentlyDeleteTrash(i){
+ const x=data().trash[i];if(!x)return;
+ if(!confirm('આ ખાતું અને તેના બધા વ્યવહારો કાયમી ડિલીટ થશે. પાછું મેળવી શકાશે નહીં. ચાલુ રાખવું છે?'))return;
+ data().trash.splice(i,1);save();render();
+}
+function editTransaction(index){selectedTransaction=index;privacyAction='transaction';screen='privacy';render()}
+function renderEditTransaction(a){
+ let p=data().people.find(x=>x.serial===selectedPerson),t=p?.transactions[selectedTransaction];if(!t){a.innerHTML='<p>વ્યવહાર મળ્યો નથી.</p>';return}
+ let types=eventOptions();
+ a.innerHTML=`<div class="card"><h2>જૂનો વ્યવહાર સુધારો</h2>
+ <label>પ્રસંગનો પ્રકાર</label><select id="etEvent">${types.map(x=>`<option ${t.event===x?'selected':''}>${x}</option>`).join('')}<option ${!types.includes(t.event)?'selected':''}>અન્ય</option></select>
+ <label>પ્રસંગનું નામ (અન્ય હોય તો અહીં લખો)</label><input id="etCustom" value="${esc(!types.includes(t.event)?t.event:'')}">
+ <label>કોનો પ્રસંગ છે?</label><input id="etWhose" value="${esc(t.whose||'')}">
+ <label>તારીખ</label><input id="etDate" type="date" value="${esc(t.date||'')}"><label>સમય</label><input id="etTime" type="time" value="${esc(t.time||'')}">
+ <label>વ્યવહારની દિશા</label><select id="etDirection"><option value="received" ${t.direction==='received'?'selected':''}>આપણા પરિવારે રકમ મેળવી</option><option value="paid" ${t.direction==='paid'?'selected':''}>આપણા પરિવારે રકમ આપી</option></select>
+ <label>કોના નામે ચાંદલો? (પરિવારે આપ્યા હોય ત્યારે)</label><input id="etPaidName" value="${esc(t.paidname||'')}">
+ <label>રકમ (₹)</label><input id="etAmount" type="number" min="1" value="${Number(t.amount)||''}">
+ <button class="full" onclick="saveTransactionEdit()">વ્યવહાર સેવ કરો</button>
+ <button class="secondary full" onclick="openPerson('${p.serial}')">રદ કરો</button></div>`;
+}
+function saveTransactionEdit(){
+ let p=data().people.find(x=>x.serial===selectedPerson),t=p?.transactions[selectedTransaction];if(!t)return;
+ let amount=Number(document.getElementById('etAmount').value);if(!amount||amount<=0){alert('યોગ્ય રકમ દાખલ કરો.');return}
+ let type=document.getElementById('etEvent').value;
+ if(type==='અન્ય'){type=document.getElementById('etCustom').value.trim();if(!type){alert('અન્ય પ્રસંગનું નામ લખો.');return}}
+ t.event=type;t.whose=document.getElementById('etWhose').value.trim();t.date=document.getElementById('etDate').value;t.time=document.getElementById('etTime').value;t.direction=document.getElementById('etDirection').value;t.paidname=t.direction==='paid'?document.getElementById('etPaidName').value.trim():'';t.amount=amount;
+ p.transactions.sort((x,y)=>(x.date||'').localeCompare(y.date||''));save();openPerson(p.serial);
+}
+function renderPerson(a){let p=data().people.find(x=>x.serial===selectedPerson);if(!p){a.innerHTML='<p>વ્યક્તિ મળી નથી.</p>';return}let rec=p.transactions.filter(t=>t.direction==='received').reduce((s,t)=>s+t.amount,0),paid=p.transactions.filter(t=>t.direction==='paid').reduce((s,t)=>s+t.amount,0),b=paid-rec;a.innerHTML=`<div class="card"><div class="between"><h2>વ્યક્તિનું ખાતું</h2><span class="pill">${esc(p.serial)}</span></div><h3>${esc(p.name)}</h3><p class="muted">${esc(p.village)} · ${esc(p.relation)}</p><p class="muted">${esc(p.address)} · ${esc(p.mobile)}</p><button class="secondary full" onclick="editPerson()">વ્યક્તિની વિગતો અપડેટ કરો 🔐</button><button class="danger full" onclick="requestDeletePerson()">વ્યક્તિનું ખાતું ડિલીટ કરો 🔐</button><div class="grid"><div class="stat">કુલ મળેલ<b>${money(rec)}</b></div><div class="stat">કુલ આપેલ<b>${money(paid)}</b></div></div><div class="stat" style="margin-top:10px">હાલનું બેલેન્સ<b class="${b>0?'positive':b<0?'negative':''}">${money(Math.abs(b))} ${b>0?'ચઢાવો':b<0?'ઉતારો':'સરભર'}</b></div><hr><h3>વ્યવહારનો ઇતિહાસ</h3>${p.transactions.map((t,i)=>({t,i})).sort((x,y)=>(x.t.date||'').localeCompare(y.t.date||'')).map(({t,i})=>`<div class="item"><div class="between"><b>${esc(t.event)}</b><span class="pill">${t.direction==='paid'?'આપેલ':'મળેલ'}</span></div><p class="small">કોનો પ્રસંગ: ${esc(t.whose||'—')} · તારીખ: ${esc(t.date||'—')} · સમય: ${esc(t.time||'—')}</p>${t.direction==='paid'?`<p class="small">કોના નામે ચાંદલો: ${esc(t.paidname||'—')}</p>`:''}<b>${money(t.amount)}</b><button class="secondary full" style="margin-top:9px" onclick="editTransaction(${i})">આ વ્યવહાર સુધારો</button></div>`).join('')||'<p class="muted">હજુ કોઈ વ્યવહાર નથી.</p>'}<button class="secondary full" onclick="entry()">નવી એન્ટ્રી ઉમેરો</button></div>`}
+
+function upcoming(){screen='upcoming';render()}
+function renderUpcoming(a){a.innerHTML=`<div class="card"><h2>આવનારા પ્રસંગો — ${section==='shubh'?'શુભ':'અશુભ'} પ્રસંગ</h2><label>સીરીયલ નંબર</label><select id="upserial">${data().people.map(p=>`<option value="${p.serial}">${p.serial} — ${esc(p.name)}</option>`).join('')}</select><label>પ્રસંગનું નામ</label><input id="upname" placeholder="પ્રસંગનું ચોક્કસ નામ"><label>તારીખ</label><input id="update" type="date"><label>સમય</label><input id="uptime" type="time"><label>સ્થળ</label><input id="upplace" placeholder="સ્થળ"><label>રિમાઇન્ડર</label><select id="uprem"><option>તે જ દિવસે</option><option>એક દિવસ પહેલાં</option><option>ત્રણ દિવસ પહેલાં</option><option>સાત દિવસ પહેલાં</option></select><label>નોંધ</label><textarea id="upnote"></textarea><button class="full" onclick="saveUpcoming()">પ્રસંગ ઉમેરો</button><hr><h3>સેવ કરેલા પ્રસંગો</h3><div id="upitems"></div><p class="note">આ વેબ પ્રોટોટાઇપમાં રિમાઇન્ડર યાદીમાં સેવ થાય છે. ફોન બંધ હોય ત્યારે વિશ્વસનીય એલાર્મ/નોટિફિકેશન માટે Android એપ અને યોગ્ય પરવાનગીઓ જરૂરી છે.</p></div>`;showUpcoming()}
+function saveUpcoming(){
+ let p=data().people.find(x=>x.serial===document.getElementById('upserial').value);
+ let name=document.getElementById('upname').value.trim();
+ let date=document.getElementById('update').value;
+ let time=document.getElementById('uptime').value;
+ if(!p){alert('પહેલા વ્યક્તિની એન્ટ્રી ઉમેરો.');return}
+ if(!name){alert('પ્રસંગનું નામ લખો.');return}
+ if(!date){alert('પ્રસંગની તારીખ પસંદ કરો.');return}
+ if(!time){alert('પ્રસંગનો સમય પસંદ કરો.');return}
+ data().events.push({serial:p.serial,name,date,time,place:document.getElementById('upplace').value.trim(),reminder:document.getElementById('uprem').value,note:document.getElementById('upnote').value.trim()});
+ save();
+ document.getElementById('upname').value='';
+ document.getElementById('update').value='';
+ document.getElementById('uptime').value='';
+ document.getElementById('upplace').value='';
+ document.getElementById('upnote').value='';
+ showUpcoming();
+ alert('આવનારો પ્રસંગ તારીખ અને સમય સાથે સેવ થયો.');
+}
+function showUpcoming(){let el=document.getElementById('upitems');if(!el)return;el.innerHTML=data().events.map(e=>{let p=data().people.find(x=>x.serial===e.serial);return `<div class="item"><b>${esc(e.name)}</b><p class="small">${esc(p?.name||'')} · ${e.serial}</p><p class="small">${esc(e.date)} · ${esc(e.time||'સમય નક્કી નથી')} · ${esc(e.place)} · ${esc(e.reminder)}</p><p class="small">હાલનું બેલેન્સ: ${money(p?Math.abs(personBalance(p)):0)} ${p?(personBalance(p)>0?'ચઢાવો':personBalance(p)<0?'ઉતારો':'સરભર'):''}</p><button class="secondary" onclick="openPerson('${e.serial}')">વ્યક્તિનો ઇતિહાસ જુઓ</button></div>`}).join('')||'<p class="muted">હજુ કોઈ આવનારો પ્રસંગ ઉમેર્યો નથી.</p>'}
+if(typeof firebase!=='undefined')initFirebase();else{alert('Firebase લાઇબ્રેરી લોડ થઈ નથી. ઇન્ટરનેટ તપાસો.');showLogin();}
+</script>
+</body>
+</html>
